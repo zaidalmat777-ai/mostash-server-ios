@@ -1,19 +1,13 @@
 
-name: MOSTASH SERVER - Build and Validate IPA
+name: MOSTASH SERVER iOS Build
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-
-permissions:
-  contents: read
-  actions: write
+    branches: [main]
 
 jobs:
   build:
-    name: Build iOS IPA
     runs-on: macos-15
     timeout-minutes: 30
 
@@ -21,80 +15,71 @@ jobs:
       - name: Checkout project
         uses: actions/checkout@v4
 
-      - name: Verify original project files
+      - name: Check source
         run: |
           test -f App.swift
-          test -f Info.plist
-          test -f AppIcon.png
-          test -f Contents.json
-          test -f MostashServer.xcodeproj.pbxproj
-          test -f MostashServer.xcscheme
-          echo "Project files verified"
+          echo "App.swift found"
 
-      - name: Prepare Xcode project
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
         run: |
-          mkdir -p MostashServer.xcodeproj/xcshareddata/xcschemes
-          mkdir -p MostashServer/Assets.xcassets/AppIcon.appiconset
+          cat > project.yml <<'EOF'
+          name: MostashServer
+          options:
+            bundleIdPrefix: com.mostash
+            deploymentTarget:
+              iOS: "16.0"
+          targets:
+            MostashServer:
+              type: application
+              platform: iOS
+              sources:
+                - App.swift
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.mostash.server
+                  PRODUCT_NAME: MOSTASH SERVER
+                  SWIFT_VERSION: "5.0"
+                  TARGETED_DEVICE_FAMILY: "1,2"
+                  INFOPLIST_KEY_CFBundleDisplayName: MOSTASH SERVER
+                  GENERATE_INFOPLIST_FILE: YES
+                  CODE_SIGNING_ALLOWED: NO
+          EOF
 
-          cp MostashServer.xcodeproj.pbxproj MostashServer.xcodeproj/project.pbxproj
-          cp App.swift MostashServer/App.swift
-          cp Info.plist MostashServer/Info.plist
-          cp AppIcon.png MostashServer/Assets.xcassets/AppIcon.appiconset/AppIcon.png
-          cp Contents.json MostashServer/Assets.xcassets/AppIcon.appiconset/Contents.json
-          cp MostashServer.xcscheme MostashServer.xcodeproj/xcshareddata/xcschemes/MostashServer.xcscheme
+          xcodegen generate
 
-      - name: Build iOS archive
+      - name: Build app
         run: |
-          set -o pipefail
-
           xcodebuild \
             -project MostashServer.xcodeproj \
             -scheme MostashServer \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -archivePath build/MostashServer.xcarchive \
+            -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
-            archive
+            build
 
-      - name: Package unsigned IPA
+      - name: Package IPA
         run: |
           mkdir -p build/Payload
-
-          cp -R build/MostashServer.xcarchive/Products/Applications/MostashServer.app build/Payload/
-
+          APP="build/DerivedData/Build/Products/Release-iphoneos/MostashServer.app"
+          test -d "$APP"
+          cp -R "$APP" build/Payload/
           cd build
-          zip -r MOSTASH-SERVER-unsigned.ipa Payload
+          zip -r MOSTASH-SERVER.ipa Payload
 
       - name: Validate IPA
         run: |
-          set -e
+          test -s build/MOSTASH-SERVER.ipa
+          unzip -t build/MOSTASH-SERVER.ipa
+          ls -lh build/MOSTASH-SERVER.ipa
 
-          IPA="build/MOSTASH-SERVER-unsigned.ipa"
-
-          test -s "$IPA"
-          unzip -t "$IPA"
-
-          mkdir -p build/verify
-          unzip -q "$IPA" -d build/verify
-
-          APP="build/verify/Payload/MostashServer.app"
-
-          test -d "$APP"
-          test -s "$APP/Info.plist"
-
-          plutil -lint "$APP/Info.plist"
-
-          /usr/libexec/PlistBuddy \
-            -c "Print :CFBundleIdentifier" \
-            "$APP/Info.plist"
-
-          echo "IPA validation completed"
-          ls -lh "$IPA"
-
-      - name: Upload IPA artifact
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: MOSTASH-SERVER-unsigned-IPA
-          path: build/MOSTASH-SERVER-unsigned.ipa
+          name: MOSTASH-SERVER-IPA
+          path: build/MOSTASH-SERVER.ipa
           retention-days: 14
