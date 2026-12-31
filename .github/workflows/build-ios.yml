@@ -1,0 +1,51 @@
+
+name: Build MOSTASH SERVER iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare project
+        run: |
+          mkdir -p MostashServer.xcodeproj/xcshareddata/xcschemes
+          mkdir -p MostashServer/Assets.xcassets/AppIcon.appiconset
+          cp MostashServer.xcodeproj.pbxproj MostashServer.xcodeproj/project.pbxproj
+          cp App.swift MostashServer/App.swift
+          cp Info.plist MostashServer/Info.plist
+          cp AppIcon.png MostashServer/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          cp Contents.json MostashServer/Assets.xcassets/AppIcon.appiconset/Contents.json
+          cp MostashServer.xcscheme MostashServer.xcodeproj/xcshareddata/xcschemes/MostashServer.xcscheme
+
+      - name: Build
+        run: |
+          xcodebuild \
+            -project MostashServer.xcodeproj \
+            -scheme MostashServer \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/MostashServer.xcarchive \
+            CODE_SIGNING_ALLOWED=NO archive
+
+      - name: Package IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/MostashServer.xcarchive/Products/Applications/MostashServer.app build/Payload/
+          cd build
+          zip -r MOSTASH-SERVER-unsigned.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MOSTASH-SERVER-unsigned-IPA
+          path: build/MOSTASH-SERVER-unsigned.ipa
+          retention-days: 14
