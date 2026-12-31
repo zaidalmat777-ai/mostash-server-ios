@@ -1,23 +1,41 @@
 
-name: Build MOSTASH SERVER iOS IPA
+name: MOSTASH SERVER - Build and Validate IPA
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+
+permissions:
+  contents: read
+  actions: write
 
 jobs:
   build:
+    name: Build iOS IPA
     runs-on: macos-15
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout
+      - name: Checkout project
         uses: actions/checkout@v4
 
-      - name: Prepare project
+      - name: Verify original project files
+        run: |
+          test -f App.swift
+          test -f Info.plist
+          test -f AppIcon.png
+          test -f Contents.json
+          test -f MostashServer.xcodeproj.pbxproj
+          test -f MostashServer.xcscheme
+          echo "Project files verified"
+
+      - name: Prepare Xcode project
         run: |
           mkdir -p MostashServer.xcodeproj/xcshareddata/xcschemes
           mkdir -p MostashServer/Assets.xcassets/AppIcon.appiconset
+
           cp MostashServer.xcodeproj.pbxproj MostashServer.xcodeproj/project.pbxproj
           cp App.swift MostashServer/App.swift
           cp Info.plist MostashServer/Info.plist
@@ -25,8 +43,10 @@ jobs:
           cp Contents.json MostashServer/Assets.xcassets/AppIcon.appiconset/Contents.json
           cp MostashServer.xcscheme MostashServer.xcodeproj/xcshareddata/xcschemes/MostashServer.xcscheme
 
-      - name: Build
+      - name: Build iOS archive
         run: |
+          set -o pipefail
+
           xcodebuild \
             -project MostashServer.xcodeproj \
             -scheme MostashServer \
@@ -34,16 +54,45 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -archivePath build/MostashServer.xcarchive \
-            CODE_SIGNING_ALLOWED=NO archive
+            CODE_SIGNING_ALLOWED=NO \
+            archive
 
-      - name: Package IPA
+      - name: Package unsigned IPA
         run: |
           mkdir -p build/Payload
+
           cp -R build/MostashServer.xcarchive/Products/Applications/MostashServer.app build/Payload/
+
           cd build
           zip -r MOSTASH-SERVER-unsigned.ipa Payload
 
-      - name: Upload IPA
+      - name: Validate IPA
+        run: |
+          set -e
+
+          IPA="build/MOSTASH-SERVER-unsigned.ipa"
+
+          test -s "$IPA"
+          unzip -t "$IPA"
+
+          mkdir -p build/verify
+          unzip -q "$IPA" -d build/verify
+
+          APP="build/verify/Payload/MostashServer.app"
+
+          test -d "$APP"
+          test -s "$APP/Info.plist"
+
+          plutil -lint "$APP/Info.plist"
+
+          /usr/libexec/PlistBuddy \
+            -c "Print :CFBundleIdentifier" \
+            "$APP/Info.plist"
+
+          echo "IPA validation completed"
+          ls -lh "$IPA"
+
+      - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: MOSTASH-SERVER-unsigned-IPA
